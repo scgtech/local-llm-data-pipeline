@@ -1,0 +1,126 @@
+# The Phoenix Server: Reviving Legacy Hardware for Local AI
+**A Step-by-Step Guide to Compiling `llama.cpp` and Bypassing AVX2 Limitations**
+
+## Introduction
+The goal of this project was to run a modern Local Large Language Model (LLM) on a 2011 Dell OptiPlex 990 (Intel i5-2400, 32GB RAM) equipped with an NVIDIA GTX 1650 GPU. 
+
+We attempted to use **LM Studio**, a popular graphical application for running AI models. However, we hit a hard roadblock: the CPU (i5-2400) is a 2nd-generation Intel processor that lacks the **AVX2** (Advanced Vector Extensions 2) instruction set. LM Studio and its underlying AI engine (`llama.cpp`) are compiled for modern CPUs and crashed immediately with a `SIGILL` (Illegal Instruction) error. 
+
+This file documents how we bypassed the proprietary software, manually compiled the `llama.cpp` engine from source code to ignore AVX2 and use the GPU via Vulkan, and turned the old PC into a high-speed, headless AI server.
+
+---
+
+## Phase 1: The Operating System & Environment Setup
+LM Studio requires a modern Linux environment. We wiped Windows 10 and installed **Lubuntu** (a lightweight version of Ubuntu) to save system resources for the AI.
+
+*   **Key OS Step:** During installation, we chose **"Erase disk and install Lubuntu"** to completely format the 1TB mechanical hard drive.
+*   **Time Sync Fix:** The system time was out of sync, causing package manager errors. We fixed this with:
+    ```bash
+    sudo timedatectl set-ntp true
+    ```
+
+## Phase 2: GPU Driver Installation
+To use the GTX 1650 for AI inference, we installed the official proprietary NVIDIA drivers (not the open-source Nouveau drivers).
+
+*   Install the recommended driver automatically:
+    ```bash
+    sudo apt update
+    sudo apt install ubuntu-drivers-common
+    sudo ubuntu-drivers install
+    sudo reboot
+    ```
+*   **Verification:** After rebooting, we ran `nvidia-smi` to confirm the driver was active and the GPU was recognized.
+
+## Phase 3: The LM Studio Failure
+We downloaded the LM Studio AppImage and attempted to load a small model (Qwen 2.5 3B). LM Studio consistently failed with the following errors:
+1.  **"Invalid CPU architecture"** in the runtime manager.
+2.  **`exitCode=null, signal=SIGILL`** when trying to load the model.
+
+We attempted to download community-made "AVX1 patches" from GitHub, but found that all available pre-compiled patches were exclusively for Windows. 
+
+## Phase 4: The Workaround (Compiling from Source)
+We realized the only way to make this work was to build the `llama.cpp` engine ourselves, explicitly telling the compiler to disable AVX2 and other unsupported instructions, while enabling Vulkan support for the GPU.
+
+**1. Install Build Tools and Vulkan Dependencies**
+We installed the necessary compilers and Vulkan libraries, including a specific fix for a missing SPIRV header:
+```bash
+sudo apt update
+sudo apt install build-essential cmake git libvulkan-dev vulkan-tools glslc spirv-headers spirv-tools glslang-tools -y
+```
+
+**2. Clone the Source Code**
+```bash
+git clone https://github.com/ggerganov/llama.cpp.git
+cd llama.cpp
+```
+
+**3. The Crucial CMake Configuration**
+This command was the magic bullet. It told the system to use Vulkan (`-DGGML_VULKAN=ON`), turned off native hardware detection (`-DGGML_NATIVE=OFF`), and forcibly disabled AVX2, FMA, F16C, and BMI2 using compiler flags.
+```bash
+cmake -B build \
+  -DGGML_VULKAN=ON \
+  -DGGML_NATIVE=OFF \
+  -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF \
+  -DGGML_AVX512=OFF -DSSE42=OFF \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_FLAGS="-mno-avx2 -mno-fma -mno-f16c -mno-bmi2" \
+  -DCMAKE_CXX_FLAGS="-mno-avx2 -mno-fma -mno-f16c -mno-bmi2"
+```
+
+**4. Compile**
+This took about 10 minutes on the old i5 processor:
+```bash
+cmake --build build --config Release -j4
+```
+
+## Phase 5: Running the AI (Command Cheat Sheet)
+Once the compilation succeeded, we bypassed LM Studio entirely and ran the engine directly from the terminal.
+
+### 1. Terminal Chat (llama-cli)
+To chat directly in the terminal:
+```bash
+~/llama.cpp/build/bin/llama-cli -m ~/.lmstudio/models/lmstudio-community/Qwen2.5-3B-Instruct-GGUF/Qwen2.5-3B-Instruct-Q4_K_M.gguf -ngl 99 -c 4096
+```
+*   `-m`: Path to the model file.
+*   `-ngl 99`: Offloads 99 layers to the GPU (Vulkan).
+*   `-c 4096`: Sets the context length (memory).
+
+### 2. Web Server (llama-server)
+To get the browser-based chat interface running (accessible at `http://localhost:8080`):
+```bash
+~/llama.cpp/build/bin/llama-server -m ~/.lmstudio/models/lmstudio-community/Qwen2.5-3B-Instruct-GGUF/Qwen2.5-3B-Instruct-Q4_K_M.gguf -ngl 99 -c 4096 --host <INFERENCE-NODE-IP> --port 8080
+```
+
+### 3. Network Server (Access from other devices)
+To access the web interface from another computer on your Wi-Fi, change the host to `0.0.0.0`:
+```bash
+~/llama.cpp/build/bin/llama-server -m ~/.lmstudio/models/lmstudio-community/Qwen2.5-3B-Instruct-GGUF/Qwen2.5-3B-Instruct-Q4_K_M.gguf -ngl 99 -c 4096 --host <INFERENCE-NODE-IP> --port 8080
+```
+
+### 4. Run in the Background (TMUX)
+If you want to close the terminal without killing the server:
+```bash
+sudo apt install tmux -y
+tmux
+# (Run your llama-server command here)
+# Press Ctrl + B, release, then press D to detach.
+# To return later, type: tmux attach
+```
+
+---
+
+## Appendix: Master Command Table
+
+| Command / Action | Purpose |
+| :--- | :--- |
+| `nvidia-smi` | Check if the GPU is active and monitor VRAM usage. |
+| `vulkaninfo \| grep "deviceName"` | Verify that Vulkan can see the graphics card. |
+| `grep -o -E 'avx[0-9a-z_]*\|fma\|f16c\|bmi2' /proc/cpuinfo \| sort -u` | Check exactly which instruction sets your CPU supports. |
+| `wget [URL]` | Download a new `.gguf` model directly from HuggingFace. |
+| `--temp 0.8` | (Server Flag) Adjust AI creativity (0.1 = strict, 1.2 = creative). |
+| `-f ~/personality.txt` | (Server Flag) Load a custom system prompt from a text file. |
+| `Ctrl + C` | Stop the currently running server in the terminal. |
+| `Ctrl + B` then `D` | Detach from a TMUX session (leaves server running in background). |
+
+**Final Thoughts:**
+By compiling `llama.cpp` manually, we turned a legacy machine that refused to run modern AI software into a fully functional AI server capable of generating **~40 tokens per second** using the GTX 1650.
