@@ -1,0 +1,32 @@
+# Dual-Rig LAN Troubleshooting: Connecting Lubuntu to Windows 11 LM Studio
+
+## Overview
+Documented the setup and troubleshooting steps required to connect **Node 1 (OptiPlex 990 / "Phoenix Server", Lubuntu)** to the local OpenAI-compatible API server hosted by **Node 2 (Dell Precision T5810 / Windows 11)** running LM Studio with the Vulkan backend on port `<INFERENCE-NODE-IP>`.
+
+- **Client Node:** Dell OptiPlex 990 (Lubuntu)
+- **Inference Node:** Dell Precision T5810 (`<INFERENCE-NODE-IP>`, Windows 11, RX 570 8GB, `qwen/qwen3-8b`)
+- **Goal:** Serve private, offline LLM inference over a local LAN with zero cloud API calls.
+
+## Symptoms Observed
+1. Visiting `http://<INFERENCE-NODE-IP>/v1/models` from the OptiPlex 990 browser returned `ERR_CONNECTION_TIMED_OUT`.
+2. Running `ping -c 4 <INFERENCE-NODE-IP>` from the Lubuntu terminal returned `Destination Host Unreachable`, even though both PCs had `<INFERENCE-NODE-IP>` IPv4 addresses.
+3. In LM Studio's **Server Settings**, the **Serve on Local Network** toggle appeared **orange/amber** instead of green.
+
+## Root Causes Identified
+- **LM Studio UI Clarification:** The orange toggle for **Serve on Local Network** is an intentional security warning (indicating unauthenticated LAN exposure), not an error. The top bar confirmed `Reachable at: http://<INFERENCE-NODE-IP>` and `Status: Running`.
+- **Windows 11 Network Profile:** The primary network adapter on the T5810 was blocking local discovery/inbound traffic until explicitly set to **Private** (rather than Public).
+- **Windows Defender Firewall:** Inbound TCP connections on port `<INFERENCE-NODE-IP>` needed an explicit allow rule on the **Private** network profile.
+
+## Resolution
+1. **Verified LM Studio Server:** Confirmed `Status: Running`, `qwen/qwen3-8b` loaded (`READY`), and **Serve on Local Network** toggled ON.
+2. **Switched Network Profile to Private:** In Windows 11 **Settings → Network & internet**, changed the active connection profile to **Private network**.
+3. **Allowed Port <INFERENCE-NODE-IP> in Windows Firewall:** Created an Inbound Allow rule for TCP port `<INFERENCE-NODE-IP>` scoped strictly to the **Private** profile.
+4. **Verified LAN Reachability:** Tested `<INFERENCE-NODE-IP>/v1/models` from the OptiPlex 990 and received the JSON model list.
+
+## Verification
+Sent a test chat completion request from Lubuntu via `curl`:
+
+```bash
+curl [http://<INFERENCE-NODE-IP>/v1/chat/completions](http://<INFERENCE-NODE-IP>/v1/chat/completions) \
+  -H "Content-Type: application/json" \
+  -d '{"model": "qwen/qwen3-8b", "messages": [{"role": "user", "content": "Say hello from <T5810> in one short sentence."}]}'
