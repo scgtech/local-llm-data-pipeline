@@ -1,0 +1,45 @@
+# Dual-Rig Local LLM Architecture
+
+A private, two-node local AI setup designed for offline data cleaning, security reconnaissance triage, and automation workflows—built using revived legacy workstation hardware and free, open-source software with zero cloud API calls.
+
+## Why Two Nodes?
+
+Splitting workloads across two networked machines solves the hardware ceilings of each individual rig:
+- **Node 1 ("Phoenix Server")** handles fast, always-on orchestration, lightweight chunked filtering, and report formatting—kept lean because of its 4GB VRAM ceiling.
+- **Node 2 ("T5810")** provides 16GB of VRAM and larger parameter headroom for deeper text extraction, reasoning, and heavier analysis tasks over a private local area network (LAN).
+
+## Hardware & Software Stack
+
+| Component | Node 1: OptiPlex 990 ("Phoenix Server") | Node 2: Dell Precision T5810 ("T5810") |
+| :--- | :--- | :--- |
+| **Role** | Orchestrator, CLI client & fast triage node | Heavy inference server |
+| **CPU** | Intel Core i5-2400 (2nd Gen, no AVX2) | Intel Xeon E5-2620 v4 |
+| **RAM** | 32GB DDR3 | 16GB |
+| **GPU** | NVIDIA GeForce GTX 1650 (4GB GDDR6) | Dual AMD Radeon RX 570 (16GB) |
+| **PSU** | 500W 80+ Bronze (CWT GPT500S-A) | Workstation PSU |
+| **OS** | Lubuntu (Linux) | Windows 11 (Private network profile) |
+| **Inference Engine** | Custom-compiled `llama.cpp` (Vulkan, AVX2 disabled) | LM Studio (Vulkan backend) |
+| **Model** | `Qwen2.5-3B-Instruct` (`Q4_K_M`, ~40 tok/s) | `qwen/qwen3-8b` |
+| **API Endpoint** | `http://localhost:8080/v1/chat/completions` | `http://<T5810-IP>:1234/v1/chat/completions` |
+
+## Network & Security Design
+
+All traffic stays strictly inside the private home LAN—no public internet exposure, port forwarding, or third-party cloud APIs.
+
+- **Same Subnet Requirement:** Both nodes connect to the primary router network (no Guest Wi-Fi or client isolation).
+- **Windows 11 Profile & Firewall:** Node 2's active network profile is set to **Private**, with an explicit Windows Defender Firewall inbound allow rule for **TCP port `1234`** scoped to the Private profile.
+- **LM Studio Configuration:** **Serve on Local Network** is enabled (displayed amber/orange as an unauthenticated LAN warning) and verified reachable via `http://<T5810-IP>:1234/v1/models`.
+- **Sanitized Public Docs:** Local IP addresses, MAC addresses, and user paths (e.g., `/home/<USER>/...`) are replaced with placeholders before committing to GitHub.
+
+## Verification
+
+Confirm LAN reachability and model inference from Node 1 (Lubuntu):
+
+```bash
+# 1. Verify API endpoint returns loaded model metadata
+curl http://<T5810-IP>:1234/v1/models
+
+# 2. Send a test chat completion request
+curl http://<T5810-IP>:1234/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model": "qwen/qwen3-8b", "messages": [{"role": "user", "content": "Say hello from <T5810> in one short sentence."}]}'
